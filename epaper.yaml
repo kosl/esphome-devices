@@ -1,0 +1,25 @@
+esphome:
+  name: epaper
+  friendly_name: epaper
+
+# Replace this with your actual platform if you aren't using ESP32.
+esp32:
+  board: esp32dev
+
+logger:
+
+api:
+  encryption:
+    key: "iZj2zpZa1bhLOEgf9IDrMObQu3w/Au+M/1WNCV15U6A="
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: epaper Fallback Hotspot
+    password: "g4HSqx8KMcIz"
+
+captive_portal:
