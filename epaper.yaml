@@ -9,62 +9,75 @@
 # - Physical Setup: 24-pin top-contact ZIF FPC (contacts UP), board switches: Display=B (0.47Ω), Interface=0 (4-line SPI)
 # - ESPHome Driver: platform `epaper_spi`, model `Waveshare-7.5in-H`, `rotation: 90°` (portrait 480x800)
 # - Pins: CLK=GPIO13, MOSI=GPIO14, CS=GPIO15, DC=GPIO27, RST=GPIO26, BUSY=GPIO25 (inverted: true)
+# - Fonts: Uses Google Fonts `Roboto` (`type: gfonts`) — local `Segoe UI.ttf` lacked ČčŠšŽž and ().
+#          Icons use local `fonts/materialdesignicons-webfont.ttf` (verified codepoints only) + vector primitives.
 # - Driver Quirks:
 #     * `epaper_spi` clears to WHITE and requires EXPLICIT colors on every draw call (omitting color draws white-on-white).
 #     * Supported colors: Color::WHITE, Color::BLACK, Color(255,0,0) [RED], Color(255,255,0) [YELLOW].
-#     * Full 4-color refresh takes ~20-25s; no partial refresh. Avoid refreshing more often than every 90s.
+#     * Full 4-color refresh takes ~20-25s; no partial refresh. Keep >=90s cooldown between refreshes.
 #
 # 2. 4-COLOR E-PAPER UX & PIGMENT RULES
-# - Language: Slovenian (must keep ČčŠšŽž in font `glyphs:` strings).
+# - Language: Slovenian (keep ČčŠšŽž in all font `glyphs:` strings).
+# - Terminology: Use "Greznica" (NOT "Črpalka") for the sewage pit; "Hranilnik" for the solar buffer tank.
 # - Audience: Whole family + technical telemetry, readable at 1-3m (kitchen or garage).
 # - Pigment discipline:
 #     * WHITE: >=70% of canvas (whitespace + hairline dividers over heavy boxes).
 #     * BLACK: Primary text, values, icons, structural borders.
-#     * YELLOW: Active solar/charging/Blok 2 ONLY, always as a filled badge/bar with BLACK text/icons (never yellow text on white).
-#     * RED: Exceptions & high-cost signals ONLY (Blok 1, alerts, peak-shaving exceeded, frost, backup heater, low battery).
+#     * YELLOW: Active solar/charging/Blok 2/active pumps/valve gauge fill ONLY (always with BLACK foreground).
+#     * RED: Exceptions & high-cost signals ONLY (Blok 1, top alert bar, peak-shaving exceeded, backup heater, low battery, footer Rastlinjak/Greznica warnings).
 #
 # 3. HOME ASSISTANT DEPLOYMENT CONVENTIONS & ENTITY QUIRKS
 # - Energy sign conventions:
 #     * `sensor.deye_battery_power`: NEGATIVE = charging, POSITIVE = discharging.
 #     * `sensor.deye_grid_power`: NEGATIVE = exporting to grid, POSITIVE = importing from grid.
 # - Unit quirks (already handled in lambda — do not double-convert):
-#     * `sensor.daily_solar_energy_computed` is in Wh (divide by 1000 for kWh) and already includes full daily solar.
+#     * `sensor.daily_solar_energy_computed` is in Wh (divide by 1000 for kWh) and already covers total daily solar.
 #     * `sensor.heat_pump_energy_consumption_daily_reset` is in MWh (multiply by 1000 for kWh).
 #     * `number.deye_grid_peak_shaving` sets max Slovenian tariff block power (lambda auto-handles W if >100, else kW).
 # - Tariff: `sensor.elektro_network_tariff` outputs Slovenian Časovni blok 1..5.
-# - Heating / Thermal:
-#     * Two-tank system: `sensor.heat_pump_dhw_temperature` = main heating DHW tank; `sensor.etera_expander_bojler` = auxiliary larger storage tank.
-#     * `sensor.etera_expander_{pritlicje,mansarda,spalnice,nadgarazje}` = floor/circuit MANIFOLD temperatures (NOT room air).
-#     * `sensor.heat_pump_loop_2_thermostat_temperature` = living room air temperature.
-#     * `sensor.heat_pump_outside_temperature` = primary accurate local outside temp.
-#     * Unused loops (`loop_3`, `loop_4` = -60°C) and offline room sensors (`lenart_*`, `lovro_*`) are excluded.
+# - Heating / Thermal architecture:
+#     * Two-tank system:
+#         - Main DHW tank (Bojler TČ): `sensor.heat_pump_dhw_temperature`
+#         - Auxiliary solar storage tank (Hranilnik): top=`sensor.etera_expander_solarni_zgoraj`, bottom=`sensor.etera_expander_solarni_spodaj`
+#         - DO NOT USE `sensor.etera_expander_bojler` (duplicate DHW sensor, physically broken).
+#     * Solar thermal collectors: temp=`sensor.etera_expander_kolektorji`, pump=`binary_sensor.etera_expander_crpalka_kolektorjev`.
+#     * Inter-tank heat exchange (Bojler <-> Hranilnik): `binary_sensor.etera_expander_cirkulacija_med_bojlerjema`.
+#     * Domestic hot water pipe circulation (taps/showers): pipe temp=`sensor.etera_expander_cirkulacija`.
+#     * Living room air temp: `sensor.heat_pump_loop_2_thermostat_temperature`.
+#     * Local outside temp: `sensor.heat_pump_outside_temperature`.
+#     * Manifolds (water circuit temps, NOT room air):
+#         - Pritličje: `sensor.etera_expander_pritlicje` (no ETERA pump/valve entities)
+#         - Spalnice: temp=`sensor.etera_expander_spalnice`, pump=`binary_sensor.etera_expander_crpalka_spalnic`, valve=`sensor.etera_expander_mesalni_ventil_spalnice` (%)
+#         - Mansarda: temp=`sensor.etera_expander_mansarda`, pump=`binary_sensor.etera_expander_crpalka_mansarde`, valve=`sensor.etera_expander_mesalni_ventil_mansarda` (%)
+#         - Nadgaražje: temp=`sensor.etera_expander_nadgarazje`, pump=`binary_sensor.etera_expander_crpalka_nadgarazja`, valve=`sensor.etera_expander_mesalni_ventil_nadgarazje` (%)
+#     * Excluded: unused HP loops 3 & 4 (-60°C), offline room sensors (`lenart_*`, `lovro_*`).
 # - EV / Charging:
-#     * NO EVCC (explicitly unused — do not reference evcc entities).
-#     * NO Tesla lock alert (car unlocked in garage is normal).
-#     * Two chargers exist; `alien_evse_*` is the main daily charger (charges Tesla). `sensor.deye_tesla_power_computed` is the sum of both chargers.
-#     * `sensor.tesla_ble_*` is reliable and quickly updated onboard vehicle data (preferred when vehicle is awake/charging).
-# - Yard / Utilities: Always visible in quiet footer (`rastlinjak`, `sewage_pump`, `water_tank_level`); elevate to red alert bar on threshold breach.
+#     * NO EVCC (unused — do not reference evcc entities).
+#     * NO Tesla lock alert (unlocked in garage is normal).
+#     * Main daily charger is `alien_evse_*` (charges Tesla); `sensor.deye_tesla_power_computed` sums both chargers; `sensor.tesla_ble_*` is accurate onboard telemetry.
+# - Yard / Utilities (always visible in footer):
+#     * `Rastlinjak`: NEVER shown in top red alert bar — turns RED in footer only when <=0°C or (>=32°C & closed).
+#     * `Greznica`: shown in footer AND triggers top red alert bar if fill >=75% or temp <=1.5°C.
+#     * `Zbiralnik vode`: `sensor.sewage_pump_water_tank_level` (m).
 # - No `todo.*` or `calendar.*` items wanted on this display.
 #
-# 4. PIXEL LAYOUT MAP (480 x 800 PORTRAIT) & SAFE EXPANSION SLOTS
-# - Y=0..84    : Header (Slovenian date, weather icon + outside temp + wind, BLOK 1-5 pill, update time)
-# - Y=92..124  : Dynamic Red Alert Strip (collapses to 0px when no alerts active)
-# - Y=cur..+228: Hero Energy Flow (Solar/Battery/Grid+PeakShaving/House + daily kWh + self-sufficiency bar + Begunje/Orel yearly net)
-# - Y=+236..434: 2-Column Thermal (Left: Dnevna air + 4 ETERA manifolds | Right: 2 DHW tanks + Solar thermal + Heat Pump power/COP/kWh)
-# - Y=+442..   : Adaptive EV Zone (Idle: 38px 1-line strip | Connected: 48px | Charging: 78px bold Yellow banner)
-# - Y=708..796 : Fixed Quiet Footer (Rastlinjak temp+window, Sewage fill+temp, Water tank level, Deye status)
-# - Expansion Ideas for Future Prompts:
-#     * Weather Forecast Strip: Add an HA trigger template sensor calling `weather.get_forecasts` on `weather.home` to show today's min/max & rain mm in the ~55-110px gap above the footer (or swap into an alternate page).
-#     * Multi-Page Cycling: Add a `globals:` `page_index` + physical button or HA `select` to switch between Main Overview and Detailed Phase/BMS/Forecast view.
-#     * Extra Room Sensors: If `sensor.lenart_temperatura` / `sensor.lovro_temperatura` come back online, add them under Dnevna in the left thermal column.
-#     * Server-Side Rendering: For sparklines/history charts, migrate `display` lambda to ESPHome `online_image` fed by a 4-color quantized PNG.
+# 4. PIXEL LAYOUT MAP (480 x 800 PORTRAIT) & EXPANSION SLOTS
+# - Y=0..82      : Header (Slovenian date, weather + outside temp + wind, BLOK 1-5 pill, refresh timestamp)
+# - Y=88..118    : Dynamic Red Alert Strip (0px when clear; excludes Rastlinjak)
+# - Y=ey..+225   : Hero Energy Flow + 3-col "Danes" strip + Samooskrba bar + Begunje/Orel yearly net
+# - Y=ty..+198   : 2-Column Thermal (Left: Dnevna + 4 manifolds w/ vector pump & valve gauges | Right: Bojler TČ, Hranilnik ↑↓, Kolektorji, Med bojler., Cirkulacija, TČ power/COP/kWh)
+# - Y=vy..+36/76 : Adaptive EV Zone (Idle 36px strip | Connected 46px | Charging 76px bold Yellow banner)
+# - Y=710..796   : Fixed Quiet Footer (Rastlinjak, Greznica, Zbiralnik vode, Deye status) — >=70px clear space above footer even in worst-case state.
+# - Future Expansion Ideas:
+#     * Weather Forecast Strip: Add an HA trigger template sensor calling `weather.get_forecasts` on `weather.home` to fill the ~70px gap above Y=710 with today/tomorrow min/max & rain mm.
+#     * Multi-Page View: Add `globals:` `page_index` + button/HA select for detailed 3-phase / BMS / forecast page.
+#     * Server-Side Rendering: Migrate to ESPHome `online_image` + 4-color quantized PNG if sparklines/charts are desired later.
 #
 # 5. REFRESH ARCHITECTURE
-# - `initial_sync_done` guard prevents half-empty boot renders while HA pushes initial states.
-# - `on_time_sync` waits 4s, unlocks triggers, and performs the first full render.
+# - `initial_sync_done` prevents half-empty boot renders while HA pushes initial states.
 # - Daytime (06:00-22:55): scheduled refresh every 5 min.
 # - Night quiet mode (23:00-05:30): scheduled refresh every 30 min.
-# - Event-driven triggers (tariff block, grid status, backup heater, EV state) run through `request_refresh` with a 90s cooldown.
+# - Event-driven triggers (tariff block, grid status, backup heater, EV state, inter-tank/collector pumps) run via `request_refresh` with a 90s cooldown.
 # ==============================================================================
 
 esphome:
@@ -136,54 +149,55 @@ button:
     on_press:
       - script.execute: force_refresh
 
+# Google Fonts Roboto (supports ČčŠšŽž, (), &, •, °) + verified local MDI icons
 font:
   - file:
       type: gfonts
       family: Roboto
       weight: 700
-    id: segoe_28
+    id: font_28
     size: 28
     glyphs: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzČčŠšŽž!?.,:;'\"+-=_/\\|&@$%°()[]• "
   - file:
       type: gfonts
       family: Roboto
       weight: 700
-    id: segoe_26
+    id: font_26
     size: 26
     glyphs: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzČčŠšŽž!?.,:;'\"+-=_/\\|&@$%°()[]• "
   - file:
       type: gfonts
       family: Roboto
       weight: 700
-    id: segoe_24
+    id: font_24
     size: 24
     glyphs: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzČčŠšŽž!?.,:;'\"+-=_/\\|&@$%°()[]• "
   - file:
       type: gfonts
       family: Roboto
       weight: 700
-    id: segoe_22
+    id: font_22
     size: 22
     glyphs: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzČčŠšŽž!?.,:;'\"+-=_/\\|&@$%°()[]• "
   - file:
       type: gfonts
       family: Roboto
       weight: 500
-    id: segoe_18
+    id: font_18
     size: 18
     glyphs: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzČčŠšŽž!?.,:;'\"+-=_/\\|&@$%°()[]• "
   - file:
       type: gfonts
       family: Roboto
       weight: 400
-    id: segoe_16
+    id: font_16
     size: 16
     glyphs: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzČčŠšŽž!?.,:;'\"+-=_/\\|&@$%°()[]• "
   - file:
       type: gfonts
       family: Roboto
       weight: 500
-    id: segoe_14
+    id: font_14
     size: 14
     glyphs: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzČčŠšŽž!?.,:;'\"+-=_/\\|&@$%°()[]• "
   - file: "fonts/materialdesignicons-webfont.ttf"
@@ -249,7 +263,6 @@ time:
 # HOME ASSISTANT SENSORS
 # ------------------------------------------------------------------------------
 sensor:
-  # Wi-Fi diagnostics
   - platform: wifi_signal
     name: "WiFi Signal"
     update_interval: 300s
@@ -315,7 +328,7 @@ sensor:
     entity_id: weather.home
     attribute: wind_speed
 
-  # Indoor Air & ETERA Manifolds (floor/circuit temperatures)
+  # Indoor Air & ETERA Manifolds (water temps + mixing valve %)
   - platform: homeassistant
     id: living_room_temp
     entity_id: sensor.heat_pump_loop_2_thermostat_temperature
@@ -323,28 +336,40 @@ sensor:
     id: manifold_pritlicje
     entity_id: sensor.etera_expander_pritlicje
   - platform: homeassistant
-    id: manifold_mansarda
-    entity_id: sensor.etera_expander_mansarda
-  - platform: homeassistant
     id: manifold_spalnice
     entity_id: sensor.etera_expander_spalnice
   - platform: homeassistant
+    id: manifold_mansarda
+    entity_id: sensor.etera_expander_mansarda
+  - platform: homeassistant
     id: manifold_nadgarazje
     entity_id: sensor.etera_expander_nadgarazje
+  - platform: homeassistant
+    id: valve_spalnice
+    entity_id: sensor.etera_expander_mesalni_ventil_spalnice
+  - platform: homeassistant
+    id: valve_mansarda
+    entity_id: sensor.etera_expander_mesalni_ventil_mansarda
+  - platform: homeassistant
+    id: valve_nadgarazje
+    entity_id: sensor.etera_expander_mesalni_ventil_nadgarazje
 
-  # Two-Tank Hot Water, Solar Thermal & Heat Pump
+  # Two-Tank Heating (Bojler TČ + Hranilnik top/bottom), Solar Collectors, Cirkulacija & HP
   - platform: homeassistant
     id: dhw_main_temp
     entity_id: sensor.heat_pump_dhw_temperature
   - platform: homeassistant
-    id: dhw_aux_temp
-    entity_id: sensor.etera_expander_bojler
-  - platform: homeassistant
-    id: solar_tank_top
+    id: hranilnik_top
     entity_id: sensor.etera_expander_solarni_zgoraj
+  - platform: homeassistant
+    id: hranilnik_bottom
+    entity_id: sensor.etera_expander_solarni_spodaj
   - platform: homeassistant
     id: solar_collectors_temp
     entity_id: sensor.etera_expander_kolektorji
+  - platform: homeassistant
+    id: cirkulacija_temp
+    entity_id: sensor.etera_expander_cirkulacija
   - platform: homeassistant
     id: hp_power_w
     entity_id: sensor.heat_pump_current_power_consumption
@@ -389,10 +414,10 @@ sensor:
     id: greenhouse_temp
     entity_id: sensor.rastlinjak_dvorisce_temperature
   - platform: homeassistant
-    id: sewage_fill
+    id: greznica_fill
     entity_id: sensor.sewage_pump_sewage_fill_level
   - platform: homeassistant
-    id: sewage_temp
+    id: greznica_temp
     entity_id: sensor.sewage_pump_temperature
   - platform: homeassistant
     id: water_tank_m
@@ -411,9 +436,6 @@ text_sensor:
   - platform: homeassistant
     id: deye_state
     entity_id: sensor.deye_device_state
-  - platform: homeassistant
-    id: alien_evse_state
-    entity_id: sensor.alien_evse_state
   - platform: homeassistant
     id: alien_evse_iso
     entity_id: sensor.garaza_alien_evse_state_iso
@@ -444,8 +466,20 @@ binary_sensor:
       then:
         - script.execute: request_refresh
   - platform: homeassistant
-    id: solar_pump_running
+    id: pump_kolektorji
     entity_id: binary_sensor.etera_expander_crpalka_kolektorjev
+  - platform: homeassistant
+    id: pump_intertank
+    entity_id: binary_sensor.etera_expander_cirkulacija_med_bojlerjema
+  - platform: homeassistant
+    id: pump_spalnice
+    entity_id: binary_sensor.etera_expander_crpalka_spalnic
+  - platform: homeassistant
+    id: pump_mansarda
+    entity_id: binary_sensor.etera_expander_crpalka_mansarde
+  - platform: homeassistant
+    id: pump_nadgarazje
+    entity_id: binary_sensor.etera_expander_crpalka_nadgarazja
 
 # ------------------------------------------------------------------------------
 # DISPLAY: 7.5" 800x480 4-COLOR B/W/R/Y (PORTRAIT 480x800)
@@ -473,6 +507,7 @@ display:
       const int MX = 20;
       const int CW = W - 2 * MX;      // 440
 
+      // Vector helpers (immune to font glyph issues, crisp at 124 DPI)
       auto draw_arrow_right = [&](int x1, int x2, int y, Color c) {
         it.line(x1, y, x2 - 5, y, c);
         it.line(x1, y + 1, x2 - 5, y + 1, c);
@@ -483,11 +518,70 @@ display:
         it.line(x1 + 5, y + 1, x2, y + 1, c);
         it.filled_triangle(x1, y, x1 + 7, y - 5, x1 + 7, y + 5, c);
       };
+      auto draw_up_tri = [&](int x, int y, Color c) {
+        it.filled_triangle(x + 4, y, x, y + 8, x + 8, y + 8, c);
+      };
+      auto draw_down_tri = [&](int x, int y, Color c) {
+        it.filled_triangle(x, y, x + 8, y, x + 4, y + 8, c);
+      };
+
+      // Standard HVAC pump symbol: circle + flow triangle (Yellow fill when ON)
+      auto draw_pump = [&](int cx, int cy, bool active) {
+        if (active) {
+          it.filled_circle(cx, cy, 7, YELLOW);
+          it.circle(cx, cy, 7, BLACK);
+          it.filled_triangle(cx - 3, cy - 4, cx - 3, cy + 4, cx + 5, cy, BLACK);
+        } else {
+          it.circle(cx, cy, 7, BLACK);
+          it.line(cx - 3, cy - 3, cx - 3, cy + 3, BLACK);
+          it.line(cx - 3, cy - 3, cx + 4, cy, BLACK);
+          it.line(cx - 3, cy + 3, cx + 4, cy, BLACK);
+        }
+      };
+
+      // Mini mixing-valve semicircular gauge (0% = left, 100% = right, yellow fill up to needle)
+      auto draw_valve_gauge = [&](int cx, int cy, float pct) {
+        const int r = 10;
+        const float deg2rad = 0.01745329f;
+        bool valid = !isnan(pct);
+        float p = valid ? ((pct < 0.0f) ? 0.0f : ((pct > 100.0f) ? 100.0f : pct)) : 0.0f;
+
+        if (valid && p > 1.0f) {
+          int max_a = (int)roundf(p * 1.8f);
+          for (int a = 0; a <= max_a; a += 3) {
+            float rad = (180.0f - a) * deg2rad;
+            int tx = cx + (int)roundf(cosf(rad) * (r - 1));
+            int ty_p = cy - (int)roundf(sinf(rad) * (r - 1));
+            it.line(cx, cy, tx, ty_p, YELLOW);
+          }
+        }
+
+        // Semicircle outline
+        int px = cx - r, py = cy;
+        for (int a = 15; a <= 180; a += 15) {
+          float rad = (180.0f - a) * deg2rad;
+          int nx = cx + (int)roundf(cosf(rad) * r);
+          int ny = cy - (int)roundf(sinf(rad) * r);
+          it.line(px, py, nx, ny, BLACK);
+          px = nx;
+          py = ny;
+        }
+        it.line(cx - r, cy, cx + r, cy, BLACK);
+
+        // Needle
+        if (valid) {
+          float nrad = (180.0f - p * 1.8f) * deg2rad;
+          int nx = cx + (int)roundf(cosf(nrad) * (r - 1));
+          int ny = cy - (int)roundf(sinf(nrad) * (r - 1));
+          it.line(cx, cy, nx, ny, BLACK);
+          it.filled_circle(cx, cy, 2, BLACK);
+        }
+      };
 
       it.fill(WHITE);
 
       // =======================================================================
-      // 1. HEADER (Y = 0..84)
+      // 1. HEADER (Y = 0..82)
       // =======================================================================
       auto now = id(home_time).now();
       bool is_night = now.is_valid() && (now.hour >= 23 || now.hour < 6);
@@ -495,10 +589,10 @@ display:
       if (now.is_valid()) {
         const char* days[] = {"", "Nedelja", "Ponedeljek", "Torek", "Sreda", "Četrtek", "Petek", "Sobota"};
         const char* months[] = {"", "jan", "feb", "mar", "apr", "maj", "jun", "jul", "avg", "sep", "okt", "nov", "dec"};
-        it.printf(MX, 10, id(segoe_26), BLACK, TextAlign::TOP_LEFT,
+        it.printf(MX, 10, id(font_26), BLACK, TextAlign::TOP_LEFT,
                   "%s, %d. %s", days[now.day_of_week], now.day_of_month, months[now.month]);
       } else {
-        it.print(MX, 10, id(segoe_26), RED, TextAlign::TOP_LEFT, "Sinhronizacija...");
+        it.print(MX, 10, id(font_26), RED, TextAlign::TOP_LEFT, "Sinhronizacija...");
       }
 
       // Weather icon + outdoor temp + condition/wind
@@ -528,49 +622,48 @@ display:
       it.print(MX, 46, id(mdi_28), w_col, TextAlign::TOP_LEFT, w_icon);
 
       if (!isnan(id(outside_temp).state)) {
-        it.printf(MX + 34, 47, id(segoe_24), BLACK, TextAlign::TOP_LEFT, "%.1f °C", id(outside_temp).state);
+        it.printf(MX + 34, 47, id(font_24), BLACK, TextAlign::TOP_LEFT, "%.1f °C", id(outside_temp).state);
       } else {
-        it.print(MX + 34, 47, id(segoe_24), BLACK, TextAlign::TOP_LEFT, "-- °C");
+        it.print(MX + 34, 47, id(font_24), BLACK, TextAlign::TOP_LEFT, "-- °C");
       }
 
       if (!isnan(id(weather_wind).state)) {
-        it.printf(160, 53, id(segoe_16), BLACK, TextAlign::TOP_LEFT, "%s • %.0f km/h", w_label, id(weather_wind).state);
+        it.printf(160, 53, id(font_16), BLACK, TextAlign::TOP_LEFT, "%s • %.0f km/h", w_label, id(weather_wind).state);
       } else {
-        it.print(160, 53, id(segoe_16), BLACK, TextAlign::TOP_LEFT, w_label);
+        it.print(160, 53, id(font_16), BLACK, TextAlign::TOP_LEFT, w_label);
       }
 
       // Tariff Block Badge (Blok 1 = Red, Blok 2 = Yellow, Blok 3-5 = Black outline)
       int blok = isnan(id(elektro_blok).state) ? 0 : (int)roundf(id(elektro_blok).state);
-      const int bx = 346, by = 10, bw = 114, bh = 40;
+      const int bx = 346, by = 10, bw = 114, bh = 38;
       if (blok == 1) {
         it.filled_rectangle(bx, by, bw, bh, RED);
-        it.print(bx + bw / 2, by + bh / 2, id(segoe_22), WHITE, TextAlign::CENTER, "BLOK 1");
+        it.print(bx + bw / 2, by + bh / 2, id(font_22), WHITE, TextAlign::CENTER, "BLOK 1");
       } else if (blok == 2) {
         it.filled_rectangle(bx, by, bw, bh, YELLOW);
         it.rectangle(bx, by, bw, bh, BLACK);
-        it.print(bx + bw / 2, by + bh / 2, id(segoe_22), BLACK, TextAlign::CENTER, "BLOK 2");
+        it.print(bx + bw / 2, by + bh / 2, id(font_22), BLACK, TextAlign::CENTER, "BLOK 2");
       } else if (blok >= 3 && blok <= 5) {
         it.rectangle(bx, by, bw, bh, BLACK);
         it.rectangle(bx + 1, by + 1, bw - 2, bh - 2, BLACK);
-        it.printf(bx + bw / 2, by + bh / 2, id(segoe_22), BLACK, TextAlign::CENTER, "BLOK %d", blok);
+        it.printf(bx + bw / 2, by + bh / 2, id(font_22), BLACK, TextAlign::CENTER, "BLOK %d", blok);
       } else {
         it.rectangle(bx, by, bw, bh, BLACK);
-        it.print(bx + bw / 2, by + bh / 2, id(segoe_22), BLACK, TextAlign::CENTER, "BLOK ?");
+        it.print(bx + bw / 2, by + bh / 2, id(font_22), BLACK, TextAlign::CENTER, "BLOK ?");
       }
 
-      // Timestamp & Night indicator
       if (now.is_valid()) {
         if (is_night) {
-          it.printf(W - MX, 56, id(segoe_14), BLACK, TextAlign::TOP_RIGHT, "NOČ • %02d:%02d", now.hour, now.minute);
+          it.printf(W - MX, 55, id(font_14), BLACK, TextAlign::TOP_RIGHT, "NOČ • %02d:%02d", now.hour, now.minute);
         } else {
-          it.printf(W - MX, 56, id(segoe_14), BLACK, TextAlign::TOP_RIGHT, "Osveženo %02d:%02d", now.hour, now.minute);
+          it.printf(W - MX, 55, id(font_14), BLACK, TextAlign::TOP_RIGHT, "Osveženo %02d:%02d", now.hour, now.minute);
         }
       }
 
-      it.line(MX, 84, W - MX, 84, BLACK);
+      it.line(MX, 82, W - MX, 82, BLACK);
 
       // =======================================================================
-      // 2. DYNAMIC RED ALERT BAR (0px height if all normal)
+      // 2. DYNAMIC RED ALERT BAR (0px if normal; Rastlinjak excluded — footer only)
       // =======================================================================
       float grid_w = isnan(id(deye_grid_power).state) ? 0.0f : id(deye_grid_power).state;
       float raw_peak = id(grid_peak_shaving).state;
@@ -581,8 +674,8 @@ display:
       bool deye_err = (id(deye_alarm).has_state() && id(deye_alarm).state != "OK" && !id(deye_alarm).state.empty()) ||
                       (id(deye_fault).has_state() && id(deye_fault).state != "OK" && !id(deye_fault).state.empty());
       bool aux_heater_on = id(hp_aux_heater).has_state() && id(hp_aux_heater).state;
-      bool sewage_high = !isnan(id(sewage_fill).state) && id(sewage_fill).state >= 75.0f;
-      bool sewage_freeze = !isnan(id(sewage_temp).state) && id(sewage_temp).state <= 1.5f;
+      bool greznica_high = !isnan(id(greznica_fill).state) && id(greznica_fill).state >= 75.0f;
+      bool greznica_freeze = !isnan(id(greznica_temp).state) && id(greznica_temp).state <= 1.5f;
       bool bat_low = !isnan(id(deye_battery_soc).state) && id(deye_battery_soc).state <= 15.0f;
       bool gh_freeze = !isnan(id(greenhouse_temp).state) && id(greenhouse_temp).state <= 0.0f;
       bool gh_overheat = !isnan(id(greenhouse_temp).state) && id(greenhouse_temp).state >= 32.0f &&
@@ -593,35 +686,33 @@ display:
         if (!alerts.empty()) alerts += " • ";
         alerts += msg;
       };
-      if (grid_outage)   add_alert("IZPAD OMREŽJA");
-      if (deye_err)      add_alert("DEYE NAPAKA");
-      if (peak_exceeded) add_alert("PRESEŽENA MOČ BLOKA");
-      if (aux_heater_on) add_alert("TČ EL. GRELEC");
-      if (sewage_high)   add_alert("ČRPALKA POLNA");
-      if (sewage_freeze) add_alert("ČRPALKA MRAZ");
-      if (bat_low)       add_alert("NIZKA BATERIJA");
-      if (gh_freeze)     add_alert("RASTLINJAK MRAZ");
-      if (gh_overheat)   add_alert("RASTLINJAK VROČ");
+      if (grid_outage)     add_alert("IZPAD OMREŽJA");
+      if (deye_err)        add_alert("DEYE NAPAKA");
+      if (peak_exceeded)   add_alert("PRESEŽENA MOČ BLOKA");
+      if (aux_heater_on)   add_alert("TČ EL. GRELEC");
+      if (greznica_high)   add_alert("GREZNICA POLNA");
+      if (greznica_freeze) add_alert("GREZNICA MRAZ");
+      if (bat_low)         add_alert("NIZKA BATERIJA");
 
-      int cur_y = 92;
+      int cur_y = 88;
       if (!alerts.empty()) {
         if (alerts.size() > 46) alerts = alerts.substr(0, 44) + "..";
-        it.filled_rectangle(MX, cur_y, CW, 32, RED);
-        it.printf(MX + 10, cur_y + 16, id(segoe_16), WHITE, TextAlign::CENTER_LEFT, "! %s", alerts.c_str());
-        cur_y += 40;
+        it.filled_rectangle(MX, cur_y, CW, 30, RED);
+        it.printf(MX + 10, cur_y + 15, id(font_16), WHITE, TextAlign::CENTER_LEFT, "! %s", alerts.c_str());
+        cur_y += 36;
       }
 
       // =======================================================================
-      // 3. HERO ENERGY FLOW + PEAK SHAVING + SELF-SUFFICIENCY
+      // 3. HERO ENERGY FLOW + 3-COLUMN DANES STRIP + SAMOOSKRBA
       // =======================================================================
       const int ey = cur_y;
-      it.print(MX, ey, id(segoe_14), BLACK, TextAlign::TOP_LEFT, "ENERGIJA");
+      it.print(MX, ey, id(font_14), BLACK, TextAlign::TOP_LEFT, "ENERGIJA");
       if (!isnan(id(bms_pack1_soc).state) && !isnan(id(bms_pack2_soc).state)) {
-        it.printf(W - MX, ey, id(segoe_14), BLACK, TextAlign::TOP_RIGHT,
+        it.printf(W - MX, ey, id(font_14), BLACK, TextAlign::TOP_RIGHT,
                   "PACE P1 %.0f%% / P2 %.0f%%", id(bms_pack1_soc).state, id(bms_pack2_soc).state);
       }
 
-      const int sy = ey + 20;
+      const int sy = ey + 18;
       const int lx = MX, lw = 190;
       const int rx = 250, rw = 210;
       const int bus_x = 228;
@@ -631,31 +722,28 @@ display:
       float bat_w   = isnan(id(deye_battery_power).state) ? 0.0f : id(deye_battery_power).state;
       float load_w  = isnan(id(deye_load_power).state) ? 0.0f : id(deye_load_power).state;
 
-      // Top-Left: SOLAR (Yellow fill when generating > 100W)
+      // Top-Left: SOLAR
       bool solar_active = solar_w >= 100.0f;
-      if (solar_active) {
-        it.filled_rectangle(lx, sy, lw, 58, YELLOW);
-      }
-      it.rectangle(lx, sy, lw, 58, BLACK);
+      if (solar_active) it.filled_rectangle(lx, sy, lw, 56, YELLOW);
+      it.rectangle(lx, sy, lw, 56, BLACK);
       it.print(lx + 8, sy + 5, id(mdi_22), BLACK, TextAlign::TOP_LEFT, "\U000F0599");
-      it.print(lx + 34, sy + 8, id(segoe_14), BLACK, TextAlign::TOP_LEFT, "SONCE");
-      it.printf(lx + 10, sy + 28, id(segoe_24), BLACK, TextAlign::TOP_LEFT, "%.2f kW", solar_w / 1000.0f);
+      it.print(lx + 34, sy + 7, id(font_14), BLACK, TextAlign::TOP_LEFT, "SONCE");
+      it.printf(lx + 10, sy + 27, id(font_24), BLACK, TextAlign::TOP_LEFT, "%.2f kW", solar_w / 1000.0f);
 
-      // Top-Right: BATTERY (Negative power = charging)
+      // Top-Right: BATTERY (negative power = charging)
       bool bat_charging = bat_w < -50.0f;
       bool bat_discharging = bat_w > 50.0f;
-      Color bat_border = bat_low ? RED : BLACK;
-      it.rectangle(rx, sy, rw, 58, bat_border);
-      if (bat_low) it.rectangle(rx + 1, sy + 1, rw - 2, 56, RED);
+      it.rectangle(rx, sy, rw, 56, bat_low ? RED : BLACK);
+      if (bat_low) it.rectangle(rx + 1, sy + 1, rw - 2, 54, RED);
       it.print(rx + 8, sy + 5, id(mdi_22), bat_low ? RED : BLACK, TextAlign::TOP_LEFT, "\U000F1901");
-      it.print(rx + 34, sy + 8, id(segoe_14), bat_low ? RED : BLACK, TextAlign::TOP_LEFT,
+      it.print(rx + 34, sy + 7, id(font_14), bat_low ? RED : BLACK, TextAlign::TOP_LEFT,
                bat_charging ? "BATERIJA • POLNI" : (bat_discharging ? "BATERIJA • PRAZNI" : "BATERIJA"));
-      it.printf(rx + 10, sy + 24, id(segoe_24), bat_low ? RED : BLACK, TextAlign::TOP_LEFT, "%.0f%%", bat_soc);
-      it.printf(rx + rw - 10, sy + 29, id(segoe_16), BLACK, TextAlign::TOP_RIGHT,
+      it.printf(rx + 10, sy + 23, id(font_24), bat_low ? RED : BLACK, TextAlign::TOP_LEFT, "%.0f%%", bat_soc);
+      it.printf(rx + rw - 10, sy + 28, id(font_16), BLACK, TextAlign::TOP_RIGHT,
                 "%s%.2f kW", (bat_w < -10.0f) ? "+" : ((bat_w > 10.0f) ? "-" : ""), fabsf(bat_w) / 1000.0f);
 
-      // Battery SoC progress bar inside bottom of box
-      const int bbar_x = rx + 10, bbar_y = sy + 50, bbar_w = rw - 20, bbar_h = 5;
+      // Battery SoC progress bar
+      const int bbar_x = rx + 10, bbar_y = sy + 48, bbar_w = rw - 20, bbar_h = 5;
       it.rectangle(bbar_x, bbar_y, bbar_w, bbar_h, BLACK);
       float clamped_soc = (bat_soc < 0.0f) ? 0.0f : ((bat_soc > 100.0f) ? 100.0f : bat_soc);
       int bfill_w = (int)((bbar_w - 2) * (clamped_soc / 100.0f));
@@ -664,25 +752,21 @@ display:
                             bat_low ? RED : (bat_charging ? YELLOW : BLACK));
       }
 
-      // Bottom-Left: GRID + PEAK SHAVING BAR (Negative = export, Positive = import)
-      const int gy = sy + 68;
+      // Bottom-Left: GRID + PEAK SHAVING (negative = export)
+      const int gy = sy + 64;
       bool grid_export = grid_w < -50.0f;
       bool grid_import = grid_w > 50.0f;
-      if (peak_exceeded) {
-        it.filled_rectangle(lx, gy, lw, 64, RED);
-      } else if (grid_export) {
-        it.filled_rectangle(lx, gy, lw, 64, YELLOW);
-      }
-      it.rectangle(lx, gy, lw, 64, peak_exceeded ? RED : BLACK);
+      if (peak_exceeded)    it.filled_rectangle(lx, gy, lw, 62, RED);
+      else if (grid_export) it.filled_rectangle(lx, gy, lw, 62, YELLOW);
+      it.rectangle(lx, gy, lw, 62, peak_exceeded ? RED : BLACK);
       Color g_fg = peak_exceeded ? WHITE : BLACK;
       it.print(lx + 8, gy + 5, id(mdi_22), g_fg, TextAlign::TOP_LEFT, "\U000F140B");
-      it.print(lx + 34, gy + 8, id(segoe_14), g_fg, TextAlign::TOP_LEFT,
+      it.print(lx + 34, gy + 7, id(font_14), g_fg, TextAlign::TOP_LEFT,
                grid_export ? "OMREŽJE • IZVOZ" : (grid_import ? "OMREŽJE • UVOZ" : "OMREŽJE"));
-      it.printf(lx + 10, gy + 26, id(segoe_24), g_fg, TextAlign::TOP_LEFT, "%.2f kW", fabsf(grid_w) / 1000.0f);
+      it.printf(lx + 10, gy + 25, id(font_24), g_fg, TextAlign::TOP_LEFT, "%.2f kW", fabsf(grid_w) / 1000.0f);
       if (peak_limit_w > 100.0f) {
-        it.printf(lx + lw - 8, gy + 32, id(segoe_14), g_fg, TextAlign::TOP_RIGHT, "/%.1f", peak_limit_w / 1000.0f);
-        // Peak shaving bar
-        const int pbar_x = lx + 10, pbar_y = gy + 54, pbar_w = lw - 20, pbar_h = 6;
+        it.printf(lx + lw - 8, gy + 31, id(font_14), g_fg, TextAlign::TOP_RIGHT, "/%.1f", peak_limit_w / 1000.0f);
+        const int pbar_x = lx + 10, pbar_y = gy + 52, pbar_w = lw - 20, pbar_h = 6;
         it.rectangle(pbar_x, pbar_y, pbar_w, pbar_h, g_fg);
         float p_ratio = (grid_w > 0.0f) ? (grid_w / peak_limit_w) : 0.0f;
         if (p_ratio > 1.0f) p_ratio = 1.0f;
@@ -694,53 +778,47 @@ display:
       }
 
       // Bottom-Right: HOUSE LOAD
-      it.rectangle(rx, gy, rw, 64, BLACK);
+      it.rectangle(rx, gy, rw, 62, BLACK);
       it.print(rx + 8, gy + 5, id(mdi_22), BLACK, TextAlign::TOP_LEFT, "\U000F02DE");
-      it.print(rx + 34, gy + 8, id(segoe_14), BLACK, TextAlign::TOP_LEFT, "HIŠA PORABA");
-      it.printf(rx + 10, gy + 28, id(segoe_26), BLACK, TextAlign::TOP_LEFT, "%.2f kW", load_w / 1000.0f);
+      it.print(rx + 34, gy + 7, id(font_14), BLACK, TextAlign::TOP_LEFT, "HIŠA PORABA");
+      it.printf(rx + 10, gy + 26, id(font_26), BLACK, TextAlign::TOP_LEFT, "%.2f kW", load_w / 1000.0f);
 
-      // Flow Bus & Directional Arrows between Left & Right columns
-      const int top_mid = sy + 29;
-      const int bot_mid = gy + 32;
+      // Flow Bus & Directional Arrows
+      const int top_mid = sy + 28;
+      const int bot_mid = gy + 31;
       it.line(bus_x, top_mid, bus_x, bot_mid, BLACK);
       it.line(bus_x + 1, top_mid, bus_x + 1, bot_mid, BLACK);
 
-      // Solar -> Bus
-      if (solar_active) {
-        draw_arrow_right(lx + lw + 3, bus_x - 1, top_mid, BLACK);
-      } else {
-        it.line(lx + lw, top_mid, bus_x, top_mid, BLACK);
-      }
-      // Bus <-> Battery
-      if (bat_charging) {
-        draw_arrow_right(bus_x + 2, rx - 3, top_mid, BLACK);
-      } else if (bat_discharging) {
-        draw_arrow_left(bus_x + 2, rx - 3, top_mid, BLACK);
-      } else {
-        it.line(bus_x, top_mid, rx, top_mid, BLACK);
-      }
-      // Grid <-> Bus
-      if (grid_import) {
-        draw_arrow_right(lx + lw + 3, bus_x - 1, bot_mid, peak_exceeded ? RED : BLACK);
-      } else if (grid_export) {
-        draw_arrow_left(lx + lw + 3, bus_x - 1, bot_mid, BLACK);
-      } else {
-        it.line(lx + lw, bot_mid, bus_x, bot_mid, BLACK);
-      }
-      // Bus -> House
+      if (solar_active) draw_arrow_right(lx + lw + 3, bus_x - 1, top_mid, BLACK);
+      else              it.line(lx + lw, top_mid, bus_x, top_mid, BLACK);
+
+      if (bat_charging)         draw_arrow_right(bus_x + 2, rx - 3, top_mid, BLACK);
+      else if (bat_discharging) draw_arrow_left(bus_x + 2, rx - 3, top_mid, BLACK);
+      else                      it.line(bus_x, top_mid, rx, top_mid, BLACK);
+
+      if (grid_import)      draw_arrow_right(lx + lw + 3, bus_x - 1, bot_mid, peak_exceeded ? RED : BLACK);
+      else if (grid_export) draw_arrow_left(lx + lw + 3, bus_x - 1, bot_mid, BLACK);
+      else                  it.line(lx + lw, bot_mid, bus_x, bot_mid, BLACK);
+
       draw_arrow_right(bus_x + 2, rx - 3, bot_mid, BLACK);
 
-      // Daily Energy Totals + Self-Sufficiency Bar
-      const int dy = sy + 140;
+      // 3-Column Labeled "Danes" Energy Strip
+      const int dy = sy + 132;
       float sol_kwh  = isnan(id(solar_daily_wh).state) ? 0.0f : (id(solar_daily_wh).state / 1000.0f);
       float load_kwh = isnan(id(deye_today_load).state) ? 0.0f : id(deye_today_load).state;
       float imp_kwh  = isnan(id(deye_today_import).state) ? 0.0f : id(deye_today_import).state;
       float exp_kwh  = isnan(id(deye_today_export).state) ? 0.0f : id(deye_today_export).state;
 
-      it.printf(MX, dy, id(segoe_16), BLACK, TextAlign::TOP_LEFT,
-                "Danes: Sonce %.1f | Hiša %.1f | Uvoz %.1f kWh", sol_kwh, load_kwh, imp_kwh);
+      it.print(MX, dy, id(font_14), BLACK, TextAlign::TOP_LEFT, "SONCE DANES");
+      it.printf(MX, dy + 16, id(font_18), BLACK, TextAlign::TOP_LEFT, "%.1f kWh", sol_kwh);
 
-      // Self-sufficiency % = 100 * (1 - import / load)
+      it.print(W / 2, dy, id(font_14), BLACK, TextAlign::TOP_CENTER, "PORABA HIŠE");
+      it.printf(W / 2, dy + 16, id(font_18), BLACK, TextAlign::TOP_CENTER, "%.1f kWh", load_kwh);
+
+      it.print(W - MX, dy, id(font_14), BLACK, TextAlign::TOP_RIGHT, "UVOZ OMREŽJE");
+      it.printf(W - MX, dy + 16, id(font_18), BLACK, TextAlign::TOP_RIGHT, "%.1f kWh", imp_kwh);
+
+      // Daily Self-Sufficiency Bar
       float self_pct = 0.0f;
       if (load_kwh > 0.1f) {
         self_pct = (1.0f - (imp_kwh / load_kwh)) * 100.0f;
@@ -748,7 +826,7 @@ display:
         if (self_pct > 100.0f) self_pct = 100.0f;
       }
 
-      const int sbar_y = dy + 22, sbar_h = 12;
+      const int sbar_y = dy + 40, sbar_h = 11;
       it.rectangle(MX, sbar_y, CW, sbar_h, BLACK);
       int self_w = (int)((CW - 2) * (self_pct / 100.0f));
       if (self_w > 0) {
@@ -760,118 +838,153 @@ display:
         it.filled_rectangle(grid_bar_x, sbar_y + 1, grid_bar_w, sbar_h - 2, BLACK);
       }
 
-      it.printf(MX, dy + 38, id(segoe_14), BLACK, TextAlign::TOP_LEFT,
+      it.printf(MX, sbar_y + 15, id(font_14), BLACK, TextAlign::TOP_LEFT,
                 "Samooskrba %.0f%%%s", self_pct, (exp_kwh >= 0.1f) ? " (Izvoz)" : "");
       if (!isnan(id(net_yearly_begunje).state)) {
         if (!isnan(id(net_yearly_orel).state)) {
-          it.printf(W - MX, dy + 38, id(segoe_14), BLACK, TextAlign::TOP_RIGHT,
-                    "Neto: %+.0f kWh (Orel %+.0f)", id(net_yearly_begunje).state, id(net_yearly_orel).state);
+          it.printf(W - MX, sbar_y + 15, id(font_14), BLACK, TextAlign::TOP_RIGHT,
+                    "Neto: %+.0f (Orel %+.0f)", id(net_yearly_begunje).state, id(net_yearly_orel).state);
         } else {
-          it.printf(W - MX, dy + 38, id(segoe_14), BLACK, TextAlign::TOP_RIGHT,
+          it.printf(W - MX, sbar_y + 15, id(font_14), BLACK, TextAlign::TOP_RIGHT,
                     "Neto letno: %+.0f kWh", id(net_yearly_begunje).state);
         }
       }
 
-      it.line(MX, ey + 228, W - MX, ey + 228, BLACK);
+      it.line(MX, ey + 225, W - MX, ey + 225, BLACK);
 
       // =======================================================================
-      // 4. TEMPERATURES & TWO-TANK HEATING (2 COLUMNS)
+      // 4. TEMPERATURES, MANIFOLDS (PUMP + VALVE GAUGE) & TWO-TANK HEATING
       // =======================================================================
-      const int ty = ey + 236;
+      const int ty = ey + 232;
       const int col_mid = 238;
-      const int col_r = 252;
-      it.line(col_mid, ty, col_mid, ty + 190, BLACK);
+      const int col_r = 250;
+      it.line(col_mid, ty, col_mid, ty + 192, BLACK);
 
-      // LEFT COLUMN: Indoor Air + 4 ETERA Manifolds
-      it.print(MX, ty, id(segoe_14), BLACK, TextAlign::TOP_LEFT, "PROSTOR & RAZDELILCI");
-      it.print(MX, ty + 26, id(segoe_18), BLACK, TextAlign::TOP_LEFT, "Dnevna");
+      // --- LEFT COLUMN: Dnevna + 4 Manifolds (with pump & mixing valve gauge) ---
+      it.print(MX, ty, id(font_14), BLACK, TextAlign::TOP_LEFT, "PROSTOR & RAZDELILCI");
+      it.print(MX, ty + 22, id(font_18), BLACK, TextAlign::TOP_LEFT, "Dnevna");
       if (!isnan(id(living_room_temp).state)) {
-        it.printf(col_mid - 12, ty + 18, id(segoe_28), BLACK, TextAlign::TOP_RIGHT, "%.1f °C", id(living_room_temp).state);
+        it.printf(col_mid - 10, ty + 16, id(font_26), BLACK, TextAlign::TOP_RIGHT, "%.1f °C", id(living_room_temp).state);
       } else {
-        it.print(col_mid - 12, ty + 18, id(segoe_28), BLACK, TextAlign::TOP_RIGHT, "-- °C");
+        it.print(col_mid - 10, ty + 16, id(font_26), BLACK, TextAlign::TOP_RIGHT, "-- °C");
       }
 
-      it.line(MX, ty + 54, col_mid - 12, ty + 54, BLACK);
-      it.print(MX, ty + 60, id(segoe_14), BLACK, TextAlign::TOP_LEFT, "Razdelilci (voda):");
+      it.line(MX, ty + 49, col_mid - 10, ty + 49, BLACK);
+      it.print(MX, ty + 54, id(font_14), BLACK, TextAlign::TOP_LEFT, "Razdelilci (črp. / ventil):");
 
-      struct TempItem { const char* name; float val; };
-      TempItem manifolds[4] = {
-        {"Pritličje",  id(manifold_pritlicje).state},
-        {"Mansarda",   id(manifold_mansarda).state},
-        {"Spalnice",   id(manifold_spalnice).state},
-        {"Nadgaražje", id(manifold_nadgarazje).state}
+      struct ManifoldRow {
+        const char* name;
+        float temp;
+        bool has_hw;
+        bool pump_on;
+        float valve_pct;
       };
+      ManifoldRow manifolds[4] = {
+        {"Pritličje",  id(manifold_pritlicje).state,  false, false, NAN},
+        {"Spalnice",   id(manifold_spalnice).state,   true,  id(pump_spalnice).has_state() && id(pump_spalnice).state,     id(valve_spalnice).state},
+        {"Mansarda",   id(manifold_mansarda).state,   true,  id(pump_mansarda).has_state() && id(pump_mansarda).state,     id(valve_mansarda).state},
+        {"Nadgaražje", id(manifold_nadgarazje).state, true,  id(pump_nadgarazje).has_state() && id(pump_nadgarazje).state, id(valve_nadgarazje).state}
+      };
+
       for (int i = 0; i < 4; i++) {
-        int ry = ty + 82 + i * 27;
-        it.print(MX, ry, id(segoe_18), BLACK, TextAlign::TOP_LEFT, manifolds[i].name);
-        if (!isnan(manifolds[i].val)) {
-          it.printf(col_mid - 12, ry, id(segoe_18), BLACK, TextAlign::TOP_RIGHT, "%.1f °C", manifolds[i].val);
+        int ry = ty + 76 + i * 28;
+        it.print(MX, ry, id(font_16), BLACK, TextAlign::TOP_LEFT, manifolds[i].name);
+        if (manifolds[i].has_hw) {
+          draw_pump(115, ry + 9, manifolds[i].pump_on);
+          draw_valve_gauge(144, ry + 14, manifolds[i].valve_pct);
+        }
+        if (!isnan(manifolds[i].temp)) {
+          it.printf(col_mid - 10, ry, id(font_16), BLACK, TextAlign::TOP_RIGHT, "%.1f °C", manifolds[i].temp);
         } else {
-          it.print(col_mid - 12, ry, id(segoe_18), BLACK, TextAlign::TOP_RIGHT, "-- °C");
+          it.print(col_mid - 10, ry, id(font_16), BLACK, TextAlign::TOP_RIGHT, "-- °C");
         }
       }
 
-      // RIGHT COLUMN: Two DHW Tanks + Solar Thermal + Heat Pump
-      it.print(col_r, ty, id(segoe_14), BLACK, TextAlign::TOP_LEFT, "OGREVANJE & BOJLERJA");
+      // --- RIGHT COLUMN: Bojler (TČ), Hranilnik (↑/↓), Kolektorji, Med bojler., Cirkulacija, TČ ---
+      it.print(col_r, ty, id(font_14), BLACK, TextAlign::TOP_LEFT, "OGREVANJE & VODA");
 
-      it.print(col_r, ty + 24, id(segoe_16), BLACK, TextAlign::TOP_LEFT, "Glavni (TČ)");
+      // Main Heat Pump DHW Tank
+      it.print(col_r, ty + 22, id(font_16), BLACK, TextAlign::TOP_LEFT, "Bojler (TČ)");
       if (!isnan(id(dhw_main_temp).state)) {
-        it.printf(W - MX, ty + 20, id(segoe_22), BLACK, TextAlign::TOP_RIGHT, "%.1f °C", id(dhw_main_temp).state);
+        it.printf(W - MX, ty + 17, id(font_22), BLACK, TextAlign::TOP_RIGHT, "%.1f °C", id(dhw_main_temp).state);
       } else {
-        it.print(W - MX, ty + 20, id(segoe_22), BLACK, TextAlign::TOP_RIGHT, "-- °C");
+        it.print(W - MX, ty + 17, id(font_22), BLACK, TextAlign::TOP_RIGHT, "-- °C");
       }
 
-      it.print(col_r, ty + 52, id(segoe_16), BLACK, TextAlign::TOP_LEFT, "Pomožni");
-      if (!isnan(id(dhw_aux_temp).state)) {
-        it.printf(W - MX, ty + 48, id(segoe_22), BLACK, TextAlign::TOP_RIGHT, "%.1f °C", id(dhw_aux_temp).state);
+      // Hranilnik (Solar Storage Tank — Top ↑ & Bottom ↓)
+      const int hy = ty + 48;
+      it.print(col_r, hy, id(font_16), BLACK, TextAlign::TOP_LEFT, "Hranilnik");
+      draw_up_tri(324, hy + 5, BLACK);
+      if (!isnan(id(hranilnik_top).state)) {
+        it.printf(388, hy, id(font_16), BLACK, TextAlign::TOP_RIGHT, "%.1f°", id(hranilnik_top).state);
       } else {
-        it.print(W - MX, ty + 48, id(segoe_22), BLACK, TextAlign::TOP_RIGHT, "-- °C");
+        it.print(388, hy, id(font_16), BLACK, TextAlign::TOP_RIGHT, "--°");
+      }
+      draw_down_tri(398, hy + 5, BLACK);
+      if (!isnan(id(hranilnik_bottom).state)) {
+        it.printf(W - MX, hy, id(font_16), BLACK, TextAlign::TOP_RIGHT, "%.1f°", id(hranilnik_bottom).state);
+      } else {
+        it.print(W - MX, hy, id(font_16), BLACK, TextAlign::TOP_RIGHT, "--°");
       }
 
-      it.print(col_r, ty + 82, id(segoe_16), BLACK, TextAlign::TOP_LEFT, "Solarni zg.");
-      if (!isnan(id(solar_tank_top).state)) {
-        it.printf(W - MX, ty + 80, id(segoe_18), BLACK, TextAlign::TOP_RIGHT, "%.1f °C", id(solar_tank_top).state);
-      } else {
-        it.print(W - MX, ty + 80, id(segoe_18), BLACK, TextAlign::TOP_RIGHT, "-- °C");
-      }
-
-      bool sol_pump = id(solar_pump_running).has_state() && id(solar_pump_running).state;
-      if (sol_pump) {
-        it.filled_rectangle(col_r - 2, ty + 106, 108, 22, YELLOW);
-      }
-      it.print(col_r, ty + 108, id(segoe_16), BLACK, TextAlign::TOP_LEFT, sol_pump ? "Kolekt. [ČRP]" : "Kolektorji");
+      // Solar Collectors + Collector Pump Icon
+      const int ky = ty + 73;
+      bool sol_pump = id(pump_kolektorji).has_state() && id(pump_kolektorji).state;
+      it.print(col_r, ky, id(font_16), BLACK, TextAlign::TOP_LEFT, "Kolektorji");
+      draw_pump(365, ky + 9, sol_pump);
       if (!isnan(id(solar_collectors_temp).state)) {
-        it.printf(W - MX, ty + 106, id(segoe_18), BLACK, TextAlign::TOP_RIGHT, "%.1f °C", id(solar_collectors_temp).state);
+        it.printf(W - MX, ky, id(font_16), BLACK, TextAlign::TOP_RIGHT, "%.1f °C", id(solar_collectors_temp).state);
       } else {
-        it.print(W - MX, ty + 106, id(segoe_18), BLACK, TextAlign::TOP_RIGHT, "-- °C");
+        it.print(W - MX, ky, id(font_16), BLACK, TextAlign::TOP_RIGHT, "-- °C");
       }
 
-      it.line(col_r, ty + 134, W - MX, ty + 134, BLACK);
+      // Inter-Tank Heat Exchange Pump (Bojler <-> Hranilnik)
+      const int iy = ty + 98;
+      bool inter_on = id(pump_intertank).has_state() && id(pump_intertank).state;
+      it.print(col_r, iy, id(font_16), BLACK, TextAlign::TOP_LEFT, "Med bojler.");
+      draw_pump(365, iy + 9, inter_on);
+      if (inter_on) {
+        it.filled_rectangle(390, iy - 1, 70, 20, YELLOW);
+        it.print(425, iy + 9, id(font_14), BLACK, TextAlign::CENTER, "AKTIVNA");
+      } else {
+        it.print(W - MX, iy + 2, id(font_14), BLACK, TextAlign::TOP_RIGHT, "Miruje");
+      }
 
+      // Hot Water Pipe Circulation Temp
+      const int cy_row = ty + 122;
+      it.print(col_r, cy_row, id(font_16), BLACK, TextAlign::TOP_LEFT, "Cirkulacija");
+      if (!isnan(id(cirkulacija_temp).state)) {
+        it.printf(W - MX, cy_row, id(font_16), BLACK, TextAlign::TOP_RIGHT, "%.1f °C", id(cirkulacija_temp).state);
+      } else {
+        it.print(W - MX, cy_row, id(font_16), BLACK, TextAlign::TOP_RIGHT, "-- °C");
+      }
+
+      // Heat Pump Live Power / COP & Daily Consumption
+      it.line(col_r, ty + 146, W - MX, ty + 146, BLACK);
       float hp_p = isnan(id(hp_power_w).state) ? 0.0f : id(hp_power_w).state;
       float hp_h = isnan(id(hp_heating_w).state) ? 0.0f : id(hp_heating_w).state;
       float hp_kwh = isnan(id(hp_daily_mwh).state) ? 0.0f : (id(hp_daily_mwh).state * 1000.0f);
 
       if (hp_p >= 100.0f) {
         float cop = hp_h / hp_p;
-        it.printf(col_r, ty + 140, id(segoe_18), BLACK, TextAlign::TOP_LEFT, "TČ %.2f kW", hp_p / 1000.0f);
-        it.printf(W - MX, ty + 140, id(segoe_18), BLACK, TextAlign::TOP_RIGHT, "COP %.1f", cop);
+        it.printf(col_r, ty + 151, id(font_18), BLACK, TextAlign::TOP_LEFT, "TČ %.2f kW", hp_p / 1000.0f);
+        it.printf(W - MX, ty + 151, id(font_18), BLACK, TextAlign::TOP_RIGHT, "COP %.1f", cop);
       } else {
-        it.print(col_r, ty + 140, id(segoe_16), BLACK, TextAlign::TOP_LEFT, "TČ v mirovanju");
+        it.print(col_r, ty + 151, id(font_16), BLACK, TextAlign::TOP_LEFT, "TČ v mirovanju");
       }
 
       if (aux_heater_on) {
-        it.print(col_r, ty + 166, id(segoe_16), RED, TextAlign::TOP_LEFT, "! EL. GRELEC AKTIVEN");
+        it.print(col_r, ty + 174, id(font_16), RED, TextAlign::TOP_LEFT, "! EL. GRELEC AKTIVEN");
       } else {
-        it.printf(col_r, ty + 166, id(segoe_16), BLACK, TextAlign::TOP_LEFT, "Danes TČ: %.1f kWh", hp_kwh);
+        it.printf(col_r, ty + 174, id(font_16), BLACK, TextAlign::TOP_LEFT, "Danes TČ: %.1f kWh", hp_kwh);
       }
 
-      it.line(MX, ty + 196, W - MX, ty + 196, BLACK);
+      it.line(MX, ty + 198, W - MX, ty + 198, BLACK);
 
       // =======================================================================
       // 5. ADAPTIVE EV & CHARGING (NO EVCC, NO LOCK ALERT)
       // =======================================================================
-      const int vy = ty + 204;
+      const int vy = ty + 206;
       float tot_ev_w = isnan(id(ev_total_power).state) ? 0.0f : id(ev_total_power).state;
       float alien_w  = isnan(id(alien_evse_power).state) ? 0.0f : id(alien_evse_power).state;
       float ble_w    = isnan(id(tesla_power).state) ? 0.0f : id(tesla_power).state;
@@ -884,20 +997,19 @@ display:
       bool has_soc = !isnan(id(tesla_soc).state);
 
       if (ev_charging) {
-        // Expanded bold YELLOW banner (76px tall)
         it.filled_rectangle(MX, vy, CW, 76, YELLOW);
         it.rectangle(MX, vy, CW, 76, BLACK);
         it.rectangle(MX + 1, vy + 1, CW - 2, 74, BLACK);
 
         it.print(MX + 10, vy + 8, id(mdi_28), BLACK, TextAlign::TOP_LEFT, "\U000F05F1");
-        it.printf(MX + 44, vy + 8, id(segoe_24), BLACK, TextAlign::TOP_LEFT, "TESLA POLNI  %.2f kW", disp_ev_w / 1000.0f);
+        it.printf(MX + 44, vy + 8, id(font_24), BLACK, TextAlign::TOP_LEFT, "TESLA POLNI  %.2f kW", disp_ev_w / 1000.0f);
 
         if (has_soc) {
           if (!isnan(id(tesla_limit).state)) {
-            it.printf(W - MX - 10, vy + 12, id(segoe_22), BLACK, TextAlign::TOP_RIGHT,
+            it.printf(W - MX - 10, vy + 12, id(font_22), BLACK, TextAlign::TOP_RIGHT,
                       "%.0f%% / %.0f%%", id(tesla_soc).state, id(tesla_limit).state);
           } else {
-            it.printf(W - MX - 10, vy + 12, id(segoe_22), BLACK, TextAlign::TOP_RIGHT,
+            it.printf(W - MX - 10, vy + 12, id(font_22), BLACK, TextAlign::TOP_RIGHT,
                       "%.0f%%", id(tesla_soc).state);
           }
         }
@@ -906,75 +1018,73 @@ display:
         float l2 = isnan(id(alien_l2_a).state) ? 0.0f : id(alien_l2_a).state;
         float l3 = isnan(id(alien_l3_a).state) ? 0.0f : id(alien_l3_a).state;
         if ((l1 + l2 + l3) > 1.0f) {
-          it.printf(MX + 12, vy + 46, id(segoe_16), BLACK, TextAlign::TOP_LEFT,
+          it.printf(MX + 12, vy + 46, id(font_16), BLACK, TextAlign::TOP_LEFT,
                     "Alien EVSE: %.0f / %.0f / %.0f A", l1, l2, l3);
         } else {
-          it.printf(MX + 12, vy + 46, id(segoe_16), BLACK, TextAlign::TOP_LEFT,
+          it.printf(MX + 12, vy + 46, id(font_16), BLACK, TextAlign::TOP_LEFT,
                     "Polnilnici skupaj: %.2f kW", tot_ev_w / 1000.0f);
         }
 
         if (!isnan(id(tesla_rate).state) && id(tesla_rate).state > 0.5f) {
-          it.printf(W - MX - 10, vy + 46, id(segoe_16), BLACK, TextAlign::TOP_RIGHT,
+          it.printf(W - MX - 10, vy + 46, id(font_16), BLACK, TextAlign::TOP_RIGHT,
                     "+%.0f km/h", id(tesla_rate).state);
         }
       } else if (ev_connected) {
-        // Connected but idle (46px)
         it.rectangle(MX, vy, CW, 46, BLACK);
         it.print(MX + 10, vy + 11, id(mdi_22), BLACK, TextAlign::TOP_LEFT, "\U000F05F1");
-        it.printf(MX + 38, vy + 12, id(segoe_18), BLACK, TextAlign::TOP_LEFT,
+        it.printf(MX + 38, vy + 12, id(font_18), BLACK, TextAlign::TOP_LEFT,
                   "EV priklopljen (%s)", (t_st == "Complete") ? "Polno" : "Čaka");
         if (has_soc) {
-          it.printf(W - MX - 10, vy + 12, id(segoe_18), BLACK, TextAlign::TOP_RIGHT,
+          it.printf(W - MX - 10, vy + 12, id(font_18), BLACK, TextAlign::TOP_RIGHT,
                     "Tesla %.0f%%", id(tesla_soc).state);
         }
       } else {
-        // Idle compact 1-line strip (36px)
         it.print(MX, vy + 6, id(mdi_22), BLACK, TextAlign::TOP_LEFT, "\U000F05F1");
-        it.print(MX + 28, vy + 7, id(segoe_16), BLACK, TextAlign::TOP_LEFT, "Alien EVSE: Ni vozila");
+        it.print(MX + 28, vy + 7, id(font_16), BLACK, TextAlign::TOP_LEFT, "Alien EVSE: Ni vozila");
         if (has_soc) {
-          it.printf(W - MX, vy + 7, id(segoe_16), BLACK, TextAlign::TOP_RIGHT,
+          it.printf(W - MX, vy + 7, id(font_16), BLACK, TextAlign::TOP_RIGHT,
                     "Tesla: %.0f%%", id(tesla_soc).state);
         } else {
-          it.print(W - MX, vy + 7, id(segoe_16), BLACK, TextAlign::TOP_RIGHT, "Tesla: spi / odsoten");
+          it.print(W - MX, vy + 7, id(font_16), BLACK, TextAlign::TOP_RIGHT, "Tesla: spi / odsoten");
         }
       }
 
       // =======================================================================
-      // 6. QUIET FOOTER: YARD & UTILITIES (FIXED AT BOTTOM Y = 708..796)
+      // 6. QUIET FOOTER: YARD & UTILITIES (FIXED AT BOTTOM Y = 710..796)
       // =======================================================================
-      it.line(MX, 708, W - MX, 708, BLACK);
+      it.line(MX, 710, W - MX, 710, BLACK);
 
-      // Row 1: Greenhouse + Sewage Pump
+      // Row 1: Rastlinjak (footer-only red alert) + Greznica
       bool gh_alert = gh_freeze || gh_overheat;
       const char* gh_win = (id(greenhouse_window).state == "open") ? "Odprto" : "Zaprto";
       if (!isnan(id(greenhouse_temp).state)) {
-        it.printf(MX, 718, id(segoe_16), gh_alert ? RED : BLACK, TextAlign::TOP_LEFT,
+        it.printf(MX, 720, id(font_16), gh_alert ? RED : BLACK, TextAlign::TOP_LEFT,
                   "Rastlinjak: %.1f °C (%s)", id(greenhouse_temp).state, gh_win);
       } else {
-        it.printf(MX, 718, id(segoe_16), BLACK, TextAlign::TOP_LEFT, "Rastlinjak: -- °C (%s)", gh_win);
+        it.printf(MX, 720, id(font_16), BLACK, TextAlign::TOP_LEFT, "Rastlinjak: -- °C (%s)", gh_win);
       }
 
-      bool sew_alert = sewage_high || sewage_freeze;
-      if (!isnan(id(sewage_fill).state) && !isnan(id(sewage_temp).state)) {
-        it.printf(W - MX, 718, id(segoe_16), sew_alert ? RED : BLACK, TextAlign::TOP_RIGHT,
-                  "Črpalka: %.0f%% (%.1f °C)", id(sewage_fill).state, id(sewage_temp).state);
+      bool gr_alert = greznica_high || greznica_freeze;
+      if (!isnan(id(greznica_fill).state) && !isnan(id(greznica_temp).state)) {
+        it.printf(W - MX, 720, id(font_16), gr_alert ? RED : BLACK, TextAlign::TOP_RIGHT,
+                  "Greznica: %.0f%% (%.1f °C)", id(greznica_fill).state, id(greznica_temp).state);
       } else {
-        it.print(W - MX, 718, id(segoe_16), BLACK, TextAlign::TOP_RIGHT, "Črpalka: --");
+        it.print(W - MX, 720, id(font_16), BLACK, TextAlign::TOP_RIGHT, "Greznica: --");
       }
 
-      // Row 2: Water Tank + Deye System Health
+      // Row 2: Zbiralnik vode + Deye System Health
       if (!isnan(id(water_tank_m).state)) {
-        it.printf(MX, 752, id(segoe_16), BLACK, TextAlign::TOP_LEFT,
+        it.printf(MX, 754, id(font_16), BLACK, TextAlign::TOP_LEFT,
                   "Zbiralnik vode: %.2f m", id(water_tank_m).state);
       } else {
-        it.print(MX, 752, id(segoe_16), BLACK, TextAlign::TOP_LEFT, "Zbiralnik vode: -- m");
+        it.print(MX, 754, id(font_16), BLACK, TextAlign::TOP_LEFT, "Zbiralnik vode: -- m");
       }
 
       if (grid_outage) {
-        it.print(W - MX, 752, id(segoe_16), RED, TextAlign::TOP_RIGHT, "Deye: OTOČNI NAČIN");
+        it.print(W - MX, 754, id(font_16), RED, TextAlign::TOP_RIGHT, "Deye: OTOČNI NAČIN");
       } else if (deye_err) {
-        it.printf(W - MX, 752, id(segoe_16), RED, TextAlign::TOP_RIGHT, "Deye: %s", id(deye_fault).state.c_str());
+        it.printf(W - MX, 754, id(font_16), RED, TextAlign::TOP_RIGHT, "Deye: %s", id(deye_fault).state.c_str());
       } else {
-        it.printf(W - MX, 752, id(segoe_16), BLACK, TextAlign::TOP_RIGHT,
+        it.printf(W - MX, 754, id(font_16), BLACK, TextAlign::TOP_RIGHT,
                   "Deye: %s", id(deye_state).has_state() ? id(deye_state).state.c_str() : "OK");
       }
