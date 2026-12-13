@@ -14,7 +14,7 @@
 # - Driver Quirks:
 #     * `epaper_spi` clears to WHITE and requires EXPLICIT colors on every draw call (omitting color draws white-on-white).
 #     * Supported colors: Color::WHITE, Color::BLACK, Color(255,0,0) [RED], Color(255,255,0) [YELLOW].
-#     * Full 4-color refresh takes ~20-25s; no partial refresh. Keep >=90s cooldown between refreshes.
+#     * Full 4-color refresh takes ~20-25s; no partial refresh. Waveshare recommends >=180s between refreshes for panel longevity.
 #
 # 2. 4-COLOR E-PAPER UX & PIGMENT RULES
 # - Language: Slovenian (keep ČčŠšŽž in all font `glyphs:` strings).
@@ -42,11 +42,11 @@
 #         - DO NOT USE `sensor.etera_expander_bojler` (duplicate DHW sensor, physically broken).
 #     * Solar thermal collectors: temp=`sensor.etera_expander_kolektorji`, pump=`binary_sensor.etera_expander_crpalka_kolektorjev`.
 #     * Inter-tank heat exchange (Bojler <-> Hranilnik): `binary_sensor.etera_expander_cirkulacija_med_bojlerjema`.
-#     * Domestic hot water pipe circulation (taps/showers): pipe temp=`sensor.etera_expander_cirkulacija`.
+#     * Domestic hot water pipe circulation (taps/showers): pipe temp=`sensor.etera_expander_cirkulacija`, pump=`binary_sensor.heat_pump_dhw_circulation_pump`.
 #     * Living room air temp: `sensor.heat_pump_loop_2_thermostat_temperature`.
 #     * Local outside temp: `sensor.heat_pump_outside_temperature`.
 #     * Manifolds (water circuit temps, NOT room air):
-#         - Pritličje: `sensor.etera_expander_pritlicje` (no ETERA pump/valve entities)
+#         - Pritličje (Loop 1): temp=`sensor.etera_expander_pritlicje`, pump=`binary_sensor.heat_pump_loop_1_circulation_pump_status`, valve=none configured (slot ready in ManifoldRow)
 #         - Spalnice: temp=`sensor.etera_expander_spalnice`, pump=`binary_sensor.etera_expander_crpalka_spalnic`, valve=`sensor.etera_expander_mesalni_ventil_spalnice` (%)
 #         - Mansarda: temp=`sensor.etera_expander_mansarda`, pump=`binary_sensor.etera_expander_crpalka_mansarde`, valve=`sensor.etera_expander_mesalni_ventil_mansarda` (%)
 #         - Nadgaražje: temp=`sensor.etera_expander_nadgarazje`, pump=`binary_sensor.etera_expander_crpalka_nadgarazja`, valve=`sensor.etera_expander_mesalni_ventil_nadgarazje` (%)
@@ -69,6 +69,7 @@
 # - Y=vy..+36/76 : Adaptive EV Zone (Idle 36px strip | Connected 46px | Charging 76px bold Yellow banner)
 # - Y=710..796   : Fixed Quiet Footer (Rastlinjak, Greznica, Zbiralnik vode, Deye status) — >=70px clear space above footer even in worst-case state.
 # - Future Expansion Ideas:
+#     * Pritličje Valve Gauge: Wire Loop 1 valve entity into `ManifoldRow` (`has_valve = true`).
 #     * Weather Forecast Strip: Add an HA trigger template sensor calling `weather.get_forecasts` on `weather.home` to fill the ~70px gap above Y=710 with today/tomorrow min/max & rain mm.
 #     * Multi-Page View: Add `globals:` `page_index` + button/HA select for detailed 3-phase / BMS / forecast page.
 #     * Server-Side Rendering: Migrate to ESPHome `online_image` + 4-color quantized PNG if sparklines/charts are desired later.
@@ -77,7 +78,7 @@
 # - `initial_sync_done` prevents half-empty boot renders while HA pushes initial states.
 # - Daytime (06:00-22:55): scheduled refresh every 5 min.
 # - Night quiet mode (23:00-05:30): scheduled refresh every 30 min.
-# - Event-driven triggers (tariff block, grid status, backup heater, EV state, inter-tank/collector pumps) run via `request_refresh` with a 90s cooldown.
+# - Event-driven triggers (tariff block, grid status, backup heater, EV state) run via `request_refresh` with a 90s cooldown.
 # ==============================================================================
 
 esphome:
@@ -471,6 +472,12 @@ binary_sensor:
   - platform: homeassistant
     id: pump_intertank
     entity_id: binary_sensor.etera_expander_cirkulacija_med_bojlerjema
+  - platform: homeassistant
+    id: pump_cirkulacija
+    entity_id: binary_sensor.heat_pump_dhw_circulation_pump
+  - platform: homeassistant
+    id: pump_pritlicje
+    entity_id: binary_sensor.heat_pump_loop_1_circulation_pump_status
   - platform: homeassistant
     id: pump_spalnice
     entity_id: binary_sensor.etera_expander_crpalka_spalnic
@@ -875,22 +882,25 @@ display:
       struct ManifoldRow {
         const char* name;
         float temp;
-        bool has_hw;
+        bool has_pump;
         bool pump_on;
+        bool has_valve;
         float valve_pct;
       };
       ManifoldRow manifolds[4] = {
-        {"Pritličje",  id(manifold_pritlicje).state,  false, false, NAN},
-        {"Spalnice",   id(manifold_spalnice).state,   true,  id(pump_spalnice).has_state() && id(pump_spalnice).state,     id(valve_spalnice).state},
-        {"Mansarda",   id(manifold_mansarda).state,   true,  id(pump_mansarda).has_state() && id(pump_mansarda).state,     id(valve_mansarda).state},
-        {"Nadgaražje", id(manifold_nadgarazje).state, true,  id(pump_nadgarazje).has_state() && id(pump_nadgarazje).state, id(valve_nadgarazje).state}
+        {"Pritličje",  id(manifold_pritlicje).state,  true, id(pump_pritlicje).has_state() && id(pump_pritlicje).state,   false, NAN},
+        {"Spalnice",   id(manifold_spalnice).state,   true, id(pump_spalnice).has_state() && id(pump_spalnice).state,     true,  id(valve_spalnice).state},
+        {"Mansarda",   id(manifold_mansarda).state,   true, id(pump_mansarda).has_state() && id(pump_mansarda).state,     true,  id(valve_mansarda).state},
+        {"Nadgaražje", id(manifold_nadgarazje).state, true, id(pump_nadgarazje).has_state() && id(pump_nadgarazje).state, true,  id(valve_nadgarazje).state}
       };
 
       for (int i = 0; i < 4; i++) {
         int ry = ty + 76 + i * 28;
         it.print(MX, ry, id(font_16), BLACK, TextAlign::TOP_LEFT, manifolds[i].name);
-        if (manifolds[i].has_hw) {
+        if (manifolds[i].has_pump) {
           draw_pump(115, ry + 9, manifolds[i].pump_on);
+        }
+        if (manifolds[i].has_valve) {
           draw_valve_gauge(144, ry + 14, manifolds[i].valve_pct);
         }
         if (!isnan(manifolds[i].temp)) {
@@ -950,9 +960,11 @@ display:
         it.print(W - MX, iy + 2, id(font_14), BLACK, TextAlign::TOP_RIGHT, "Miruje");
       }
 
-      // Hot Water Pipe Circulation Temp
+      // Hot Water Pipe Circulation Pump + Temp
       const int cy_row = ty + 122;
+      bool cirk_on = id(pump_cirkulacija).has_state() && id(pump_cirkulacija).state;
       it.print(col_r, cy_row, id(font_16), BLACK, TextAlign::TOP_LEFT, "Cirkulacija");
+      draw_pump(365, cy_row + 9, cirk_on);
       if (!isnan(id(cirkulacija_temp).state)) {
         it.printf(W - MX, cy_row, id(font_16), BLACK, TextAlign::TOP_RIGHT, "%.1f °C", id(cirkulacija_temp).state);
       } else {
