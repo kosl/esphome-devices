@@ -18,7 +18,7 @@
 #
 # 2. 4-COLOR E-PAPER UX & PIGMENT RULES
 # - Language: Slovenian (keep ČčŠšŽž in all font `glyphs:` strings).
-# - Terminology: Use "Greznica" (NOT "Črpalka") for the sewage pit; "Hranilnik" for the solar buffer tank.
+# - Terminology: Use "Greznica" (NOT "Črpalka") for the sewage pit; "Hranilnik" for the solar buffer tank; "Polnilnica" (NOT "Alien EVSE") for the EV charger.
 # - Audience: Whole family + technical telemetry, readable at 1-3m (kitchen or garage).
 # - Pigment discipline:
 #     * WHITE: >=70% of canvas (whitespace + hairline dividers over heavy boxes).
@@ -1031,7 +1031,7 @@ display:
         float l3 = isnan(id(alien_l3_a).state) ? 0.0f : id(alien_l3_a).state;
         if ((l1 + l2 + l3) > 1.0f) {
           it.printf(MX + 12, vy + 46, id(font_16), BLACK, TextAlign::TOP_LEFT,
-                    "Alien EVSE: %.0f / %.0f / %.0f A", l1, l2, l3);
+                    "Polnilnica: %.0f / %.0f / %.0f A", l1, l2, l3);
         } else {
           it.printf(MX + 12, vy + 46, id(font_16), BLACK, TextAlign::TOP_LEFT,
                     "Polnilnici skupaj: %.2f kW", tot_ev_w / 1000.0f);
@@ -1052,7 +1052,7 @@ display:
         }
       } else {
         it.print(MX, vy + 6, id(mdi_22), BLACK, TextAlign::TOP_LEFT, "\U000F05F1");
-        it.print(MX + 28, vy + 7, id(font_16), BLACK, TextAlign::TOP_LEFT, "Alien EVSE: Ni vozila");
+        it.print(MX + 28, vy + 7, id(font_16), BLACK, TextAlign::TOP_LEFT, "Polnilnica: Ni vozila");
         if (has_soc) {
           it.printf(W - MX, vy + 7, id(font_16), BLACK, TextAlign::TOP_RIGHT,
                     "Tesla: %.0f%%", id(tesla_soc).state);
